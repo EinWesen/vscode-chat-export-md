@@ -2,6 +2,8 @@ type JsonRecord = Record<string, unknown>;
 
 export type ToolCallMode = 'full' | 'summary' | 'omit';
 export type ToolCallMessagePreference = 'invocationMessage' | 'pastTenseMessage';
+export type ThinkingBlockMode = 'full' | 'omit';
+export type ThinkingBlockDetectionMode = 'explicitOnly' | 'useHeuristic';
 
 // JSON access helpers
 function isRecord(value: unknown): value is JsonRecord {
@@ -67,10 +69,16 @@ function extractTextFromResponsePart(
 	part: unknown,
 	toolCallMode: ToolCallMode,
 	toolCallRounds: unknown[],
-	messagePreference: ToolCallMessagePreference
+	messagePreference: ToolCallMessagePreference,
+	thinkingBlockMode: ThinkingBlockMode
 ): string {
 	if (isRecord(part)) {
 		const kind = fieldString(part, 'kind');
+		if (kind === 'thinking') {
+			return thinkingBlockMode === 'omit'
+				? ''
+				: `__THINKING_BLOCK__${jsonText(part)}__THINKING_BLOCK__`;
+		}
 		if (kind === 'textEditGroup') {
 			return `__TEXT_EDIT_GROUP__${jsonText(part)}__TEXT_EDIT_GROUP__`;
 		}
@@ -655,6 +663,30 @@ function formatTextEditGroup(editData: JsonRecord): string {
 	return `${lines.join('\n')}\n\n`;
 }
 
+function formatThinkingBlock(thinkingData: JsonRecord): string {
+	const value = thinkingData.value;
+	const text = Array.isArray(value)
+		? value.filter((item): item is string => typeof item === 'string').join('')
+		: typeof value === 'string'
+			? value
+			: '';
+	if (!text.trim()) {
+		return '';
+	}
+	const lines = [
+		'<details>',
+		'  <summary>Thinking</summary>',
+		'',
+		'```text',
+		text.trim(),
+		'```',
+		'',
+		'</details>',
+		''
+	];
+	return `${lines.join('\n')}\n`;
+}
+
 function formatProgressTask(taskData: JsonRecord): string {
 	const content = recordField(taskData, 'content');
 	const value = fieldString(content, 'value');
@@ -683,9 +715,13 @@ function processSpecialMarkers(
 	toolCallResults: JsonRecord,
 	toolCallRounds: unknown[],
 	toolCallMode: ToolCallMode,
-	messagePreference: ToolCallMessagePreference
+	messagePreference: ToolCallMessagePreference,
+	thinkingBlockMode: ThinkingBlockMode
 ): string {
 	text = replaceSpecialMarkers(text, 'TEXT_EDIT_GROUP', formatTextEditGroup);
+	text = thinkingBlockMode === 'omit'
+		? text.replace(/__THINKING_BLOCK__.*?__THINKING_BLOCK__/gs, '')
+		: replaceSpecialMarkers(text, 'THINKING_BLOCK', formatThinkingBlock);
 	text = replaceSpecialMarkers(text, 'TOOL_INVOCATION', data =>
 		toolCallMode === 'omit'
 			? ''
@@ -730,6 +766,10 @@ function isToolInvocationResponsePart(part: unknown): boolean {
 		});
 }
 
+function isMarkdownResponsePart(part: unknown): part is JsonRecord {
+	return isRecord(part) && !('kind' in part) && typeof part.value === 'string';
+}
+
 // Chat document assembly
 function renderDocumentHeader(chatData: JsonRecord): string[] {
 	return [
@@ -759,7 +799,9 @@ function renderTableOfContents(requests: JsonRecord[]): string[] {
 function renderAssistantSection(
 	request: JsonRecord,
 	toolCallMode: ToolCallMode,
-	messagePreference: ToolCallMessagePreference
+	messagePreference: ToolCallMessagePreference,
+	thinkingBlockMode: ThinkingBlockMode,
+	thinkingBlockDetectionMode: ThinkingBlockDetectionMode
 ): string[] {
 	const response = arrayField(request, 'response');
 	const result = recordField(request, 'result');
@@ -793,7 +835,17 @@ function renderAssistantSection(
 		}
 
 		const responseParts = response
-			.map(part => extractTextFromResponsePart(part, toolCallMode, toolCallRounds, messagePreference))
+			.map((part, index) => {
+				const isPreToolNarration = thinkingBlockDetectionMode === 'useHeuristic'
+					&& isMarkdownResponsePart(part)
+					&& response.slice(index + 1).some(isToolInvocationResponsePart);
+				if (isPreToolNarration) {
+					return thinkingBlockMode === 'omit'
+						? ''
+						: `__THINKING_BLOCK__${jsonText(part)}__THINKING_BLOCK__`;
+				}
+				return extractTextFromResponsePart(part, toolCallMode, toolCallRounds, messagePreference, thinkingBlockMode);
+			})
 			.filter(part => part && part.trim());
 		if (!consolidatedResponse.trim() && responseParts.length > 0) {
 			consolidatedResponse = responseParts.join('\n');
@@ -806,11 +858,13 @@ function renderAssistantSection(
 				recordField(metadata, 'toolCallResults'),
 				toolCallRounds,
 				toolCallMode,
-				messagePreference
+				messagePreference,
+				thinkingBlockMode
 			);
 			if (
 				joinedResponseParts.includes('__TOOL_INVOCATION__')
 				|| joinedResponseParts.includes('__TEXT_EDIT_GROUP__')
+				|| joinedResponseParts.includes('__THINKING_BLOCK__')
 				|| (toolCallMode !== 'full' && hasToolInvocation)
 				|| !consolidatedResponse.trim()
 			) {
@@ -872,7 +926,9 @@ function renderRequest(
 	index: number,
 	requestCount: number,
 	toolCallMode: ToolCallMode,
-	messagePreference: ToolCallMessagePreference
+	messagePreference: ToolCallMessagePreference,
+	thinkingBlockMode: ThinkingBlockMode,
+	thinkingBlockDetectionMode: ThinkingBlockDetectionMode
 ): string[] {
 	const navigation = ['[^](#table-of-contents)'];
 	navigation.push(index > 1 ? `[<](#request-${index - 1})` : '<');
@@ -887,7 +943,7 @@ function renderRequest(
 	if (messageText) {
 		lines.push('### Participant', '', formatMessageText(messageText), '');
 	}
-	lines.push(...renderAssistantSection(request, toolCallMode, messagePreference), ...renderRequestMetadata(request));
+	lines.push(...renderAssistantSection(request, toolCallMode, messagePreference, thinkingBlockMode, thinkingBlockDetectionMode), ...renderRequestMetadata(request));
 	if (index < requestCount) {
 		lines.push('---', '');
 	}
@@ -897,7 +953,9 @@ function renderRequest(
 export function convertToMarkdown(
 	chatData: unknown,
 	toolCallMode: ToolCallMode = 'full',
-	messagePreference: ToolCallMessagePreference = 'invocationMessage'
+	messagePreference: ToolCallMessagePreference = 'invocationMessage',
+	thinkingBlockMode: ThinkingBlockMode = 'omit',
+	thinkingBlockDetectionMode: ThinkingBlockDetectionMode = 'explicitOnly'
 ): string {
 	if (!isRecord(chatData)) {
 		throw new TypeError('Chat export must be a JSON object.');
@@ -911,7 +969,7 @@ export function convertToMarkdown(
 		''
 	];
 	requests.forEach((request, index) => {
-		markdownLines.push(...renderRequest(request, index + 1, requests.length, toolCallMode, messagePreference));
+		markdownLines.push(...renderRequest(request, index + 1, requests.length, toolCallMode, messagePreference, thinkingBlockMode, thinkingBlockDetectionMode));
 	});
 
 	return markdownLines.join('\n');

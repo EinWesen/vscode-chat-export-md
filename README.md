@@ -11,6 +11,10 @@ Tool-call output can be set to **Full** (include inputs and outputs), **Summary 
 
 Set `einwesen.chat-export-md.preferredToolCallMessage` to choose between the invocation wording and the past-tense wording. It defaults to **Invocation message** and falls back to the other wording when the preferred one is unavailable.
 
+Thinking blocks can be included with `einwesen.chat-export-md.preferredThinkingBlockMode`. Set it to **Full** to include them, **Omit thinking blocks** to exclude them, or **Always ask** to choose for each export. It defaults to **Omit thinking blocks**.
+
+`einwesen.chat-export-md.thinkingBlockDetectionMode` controls which text is treated as thinking. **Explicit thinking parts only** is the default. **Include pre-tool progress** opts into a heuristic that treats untagged assistant messages before tool calls as thinking blocks.
+
 
 ## Known Issues
 

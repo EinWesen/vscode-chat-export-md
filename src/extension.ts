@@ -7,11 +7,21 @@ import * as vscode from 'vscode';
 import {
 	convertToMarkdown,
 	type ToolCallMessagePreference,
-	type ToolCallMode
+	type ToolCallMode,
+	type ThinkingBlockMode,
+	type ThinkingBlockDetectionMode
 } from './markdownConverter';
 
 interface ToolCallModeQuickPickItem extends vscode.QuickPickItem {
 	mode: ToolCallMode;
+}
+
+interface ThinkingBlockModeQuickPickItem extends vscode.QuickPickItem {
+	mode: ThinkingBlockMode;
+}
+
+function isThinkingBlockDetectionMode(value: string): value is ThinkingBlockDetectionMode {
+	return value === 'explicitOnly' || value === 'useHeuristic';
 }
 
 const toolCallModeOptions: ToolCallModeQuickPickItem[] = [
@@ -32,11 +42,34 @@ const toolCallModeOptions: ToolCallModeQuickPickItem[] = [
 	}
 ];
 
+const thinkingBlockModeOptions: ThinkingBlockModeQuickPickItem[] = [
+	{
+		label: 'Full',
+		description: 'Include thinking blocks in the Markdown export',
+		mode: 'full'
+	},
+	{
+		label: 'Omit thinking blocks',
+		description: 'Exclude thinking blocks from the Markdown export',
+		mode: 'omit'
+	}
+];
+
 function getToolCallModeOption(mode: string): ToolCallModeQuickPickItem | undefined {
 	const option = toolCallModeOptions.find(item => item.mode === mode);
 	if (!option) {
 		void vscode.window.showErrorMessage(
 			`Invalid einwesen.chat-export-md.defaultToolCallMode setting: "${mode}". Choose Always ask, Full, Summary only, or Omit tool calls.`
+		);
+	}
+	return option;
+}
+
+function getThinkingBlockModeOption(mode: string): ThinkingBlockModeQuickPickItem | undefined {
+	const option = thinkingBlockModeOptions.find(item => item.mode === mode);
+	if (!option) {
+		void vscode.window.showErrorMessage(
+			`Invalid einwesen.chat-export-md.preferredThinkingBlockMode setting: "${mode}". Choose Always ask, Full, or Omit thinking blocks.`
 		);
 	}
 	return option;
@@ -62,6 +95,21 @@ async function chooseToolCallMode(defaultMode: string): Promise<ToolCallMode | u
 	const selectedOption = await vscode.window.showQuickPick(choices, {
 		title: 'Chat: Export Chat (Markdown)',
 		placeHolder: 'Choose how tool calls appear in the export',
+		ignoreFocusOut: true
+	});
+	return selectedOption?.mode;
+}
+
+async function chooseThinkingBlockMode(defaultMode: string): Promise<ThinkingBlockMode | undefined> {
+	const defaultOption = getThinkingBlockModeOption(defaultMode);
+	if (!defaultOption) {
+		return undefined;
+	}
+
+	const choices = [defaultOption, ...thinkingBlockModeOptions.filter(option => option !== defaultOption)];
+	const selectedOption = await vscode.window.showQuickPick(choices, {
+		title: 'Chat: Export Chat (Markdown)',
+		placeHolder: 'Choose how thinking blocks appear in the export',
 		ignoreFocusOut: true
 	});
 	return selectedOption?.mode;
@@ -130,6 +178,8 @@ export function activate(context: vscode.ExtensionContext) {
 		const configuration = vscode.workspace.getConfiguration('einwesen.chat-export-md');
 		const configuredMode = configuration.get<string>('defaultToolCallMode', 'alwaysAsk');
 		const configuredMessagePreference = configuration.get<string>('preferredToolCallMessage', 'invocationMessage');
+		const configuredThinkingBlockMode = configuration.get<string>('preferredThinkingBlockMode', 'omit');
+		const configuredThinkingBlockDetectionMode = configuration.get<string>('thinkingBlockDetectionMode', 'explicitOnly');
 		const messagePreference = getToolCallMessagePreference(configuredMessagePreference);
 		if (!messagePreference) {
 			return;
@@ -142,6 +192,21 @@ export function activate(context: vscode.ExtensionContext) {
 			return;
 		}
 
+		const thinkingBlockMode = configuredThinkingBlockMode === 'alwaysAsk'
+			? await chooseThinkingBlockMode('omit')
+			: getThinkingBlockModeOption(configuredThinkingBlockMode)?.mode;
+		if (!thinkingBlockMode) {
+			return;
+		}
+
+		if (!isThinkingBlockDetectionMode(configuredThinkingBlockDetectionMode)) {
+			void vscode.window.showErrorMessage(
+				`Invalid einwesen.chat-export-md.thinkingBlockDetectionMode setting: "${configuredThinkingBlockDetectionMode}". Choose Explicit thinking parts only or Include pre-tool progress.`
+			);
+			return;
+		}
+		const thinkingBlockDetectionMode = configuredThinkingBlockDetectionMode;
+
 		const jsonData = await readChatExport();
 		if (jsonData === undefined) {
 			return;
@@ -153,7 +218,7 @@ export function activate(context: vscode.ExtensionContext) {
 			return;
 		}
 
-		const markdown = convertToMarkdown(jsonData, toolCallMode, messagePreference);
+		const markdown = convertToMarkdown(jsonData, toolCallMode, messagePreference, thinkingBlockMode, thinkingBlockDetectionMode);
 		const outputUri = await vscode.window.showSaveDialog({
 			defaultUri: vscode.Uri.joinPath(workspaceUri, 'chat-export.md'),
 			filters: { Markdown: ['md'] }

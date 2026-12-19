@@ -8,7 +8,7 @@
     "type": "git",
     "url": "https://github.com/EinWesen/vscode-chat-export-md.git"
   },
-  "version": "0.0.3",
+  "version": "0.0.4",
   "engines": {
     "vscode": "^1.121.0"
   },
@@ -68,6 +68,36 @@
           ],
           "default": "invocationMessage",
           "description": "Choose which tool-call message to prefer. If unavailable, the other message is used."
+        },
+        "einwesen.chat-export-md.preferredThinkingBlockMode": {
+          "type": "string",
+          "order": 3,
+          "enum": [
+            "alwaysAsk",
+            "full",
+            "omit"
+          ],
+          "enumItemLabels": [
+            "Always ask",
+            "Full",
+            "Omit thinking blocks"
+          ],
+          "default": "omit",
+          "description": "Choose Always ask to select whether thinking blocks appear on each export. The other options export directly using that mode."
+        },
+        "einwesen.chat-export-md.thinkingBlockDetectionMode": {
+          "type": "string",
+          "order": 4,
+          "enum": [
+            "explicitOnly",
+            "useHeuristic"
+          ],
+          "enumItemLabels": [
+            "Explicit thinking parts only",
+            "Include pre-tool progress"
+          ],
+          "default": "explicitOnly",
+          "description": "Choose whether to treat untagged assistant messages before tool calls as thinking blocks. The heuristic is opt-in."
         }
       }
     }
