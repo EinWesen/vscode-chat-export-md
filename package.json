@@ -21,9 +21,19 @@
     "commands": [
       {
         "command": "einwesen.chat-export-md.export",
-        "title": "Chat: Export Chat (Markdown) ..."
+        "title": "Chat: Export Chat (Markdown) ...",
+        "icon": "$(markdown)"
       }
     ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "einwesen.chat-export-md.export",
+          "when": "view == workbench.panel.chat.view.copilot",
+          "group": "navigation"
+        }
+      ]
+    },
     "configuration": {
       "title": "Chat Export (Markdown)",
       "properties": {
